@@ -6,7 +6,7 @@ import {
   ListToolsRequestSchema,
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import os from 'node:os';
@@ -38,6 +38,8 @@ function parseArgs(argv) {
 const { dataDir } = parseArgs(process.argv.slice(2));
 const HISTORY_FILE = path.join(dataDir, 'history.json');
 const SETTINGS_FILE = path.join(dataDir, 'settings.json');
+const LAST_SNAPSHOT_FILE = path.join(dataDir, 'last_snapshot.json');
+const AGY_TIMEOUT_MS = 45_000;
 const DEFAULT_SETTINGS = {
   autoRefreshSeconds: 300, // 5 min default: very lightweight, zero LLM quota
   lowThresholdPct: 20,
@@ -131,30 +133,70 @@ async function appendHistorySnapshot(groups, fetchedAt) {
   return history;
 }
 
-function runAgyUsage() {
+function runAgyUsageOnce(timeoutMs = AGY_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
-    execFile(
-      AGY_BIN,
-      ['usage', '--json'],
-      {
-        timeout: 15_000,
-        maxBuffer: 1024 * 1024,
-        windowsHide: true,
-      },
-      (err, stdout, stderr) => {
-        if (err) {
-          reject(new Error(`agy usage failed: ${err.message}${stderr ? ` (${stderr.trim()})` : ''}`));
-          return;
-        }
-        try {
-          const parsed = JSON.parse(stdout.trim());
-          resolve(parsed);
-        } catch (parseErr) {
-          reject(new Error(`Failed to parse agy usage JSON: ${parseErr.message}`));
-        }
+    const child = spawn(AGY_BIN, ['usage', '--json'], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill();
+    }, timeoutMs);
+
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk.toString('utf8');
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk.toString('utf8');
+    });
+
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      reject(new Error(`無法執行 agy (${AGY_BIN}): ${err.message}`));
+    });
+
+    child.on('close', (code, signal) => {
+      clearTimeout(timer);
+      if (timedOut) {
+        reject(new Error(`agy usage 執行逾時（超過 ${Math.round(timeoutMs / 1000)} 秒）`));
+        return;
       }
-    );
+      if (code !== 0) {
+        const detail = (stderr || stdout).trim().slice(0, 300);
+        reject(
+          new Error(
+            `agy usage 結束代碼 ${code ?? signal}${detail ? `: ${detail}` : ''}`
+          )
+        );
+        return;
+      }
+      try {
+        const parsed = JSON.parse(stdout.trim());
+        resolve(parsed);
+      } catch (parseErr) {
+        reject(new Error(`無法解析 agy usage JSON: ${parseErr.message}`));
+      }
+    });
   });
+}
+
+async function runAgyUsage() {
+  try {
+    return await runAgyUsageOnce(AGY_TIMEOUT_MS);
+  } catch (firstErr) {
+    // One automatic retry for transient CLI/network hiccups
+    try {
+      return await runAgyUsageOnce(AGY_TIMEOUT_MS);
+    } catch {
+      throw firstErr;
+    }
+  }
 }
 
 let cachedSnapshot = null;
@@ -193,6 +235,7 @@ async function fetchQuotaSnapshot({ force = false } = {}) {
         };
         cachedSnapshot = snapshot;
         cachedAtMs = Date.now();
+        await writeJsonFile(LAST_SNAPSHOT_FILE, snapshot).catch(() => {});
         return {
           ...snapshot,
           fromCache: false,
@@ -200,12 +243,16 @@ async function fetchQuotaSnapshot({ force = false } = {}) {
           settings,
         };
       } catch (err) {
-        const [history, settings] = await Promise.all([loadHistory(), loadSettings()]);
+        const [history, settings, lastSaved] = await Promise.all([
+          loadHistory(),
+          loadSettings(),
+          cachedSnapshot ? Promise.resolve(cachedSnapshot) : readJsonFile(LAST_SNAPSHOT_FILE, null),
+        ]);
         return {
           status: 'ERROR',
-          fetchedAt: new Date().toISOString(),
-          description: '',
-          groups: cachedSnapshot?.groups || [],
+          fetchedAt: lastSaved?.fetchedAt || new Date().toISOString(),
+          description: lastSaved?.description || '',
+          groups: lastSaved?.groups || [],
           tokenCost: 0,
           error: err.message,
           fromCache: false,
