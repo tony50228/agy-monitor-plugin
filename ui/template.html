@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Antigravity 額度監控</title>
+  <style>/*__INLINE_CSS__*/</style>
+</head>
+<body>
+  <div id="root" class="app-shell">
+    <header class="topbar">
+      <div class="title-group">
+        <div class="title-row">
+          <svg class="brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 20V10" />
+            <path d="M18 20V4" />
+            <path d="M6 20v-4" />
+          </svg>
+          <h1>額度監控儀表板</h1>
+          <span class="pill pill-zero" title="透過本地 agy usage 讀取，監控過程完全不呼叫模型、不消耗任何 Token">
+            0 Token 監控
+          </span>
+        </div>
+        <p id="statusLine" class="subtitle">正在讀取額度資料…</p>
+      </div>
+
+      <div class="controls">
+        <label class="select-wrap" title="自動更新頻率（完全不消耗模型額度，背景隱藏時自動暫停）">
+          <span>自動更新</span>
+          <select id="refreshInterval">
+            <option value="0">手動</option>
+            <option value="60">1 分鐘</option>
+            <option value="180">3 分鐘</option>
+            <option value="300" selected>5 分鐘</option>
+            <option value="600">10 分鐘</option>
+          </select>
+        </label>
+        <button id="togglePauseBtn" class="btn btn-ghost" type="button" title="暫停或恢復自動更新">暫停</button>
+        <button id="refreshBtn" class="btn btn-primary" type="button">
+          <span class="btn-label">立即更新</span>
+        </button>
+      </div>
+    </header>
+
+    <div id="errorBanner" class="banner banner-error hidden" role="alert"></div>
+
+    <section id="summaryStrip" class="summary-strip" aria-label="總覽"></section>
+
+    <main id="groupsContainer" class="groups-grid" aria-live="polite"></main>
+
+    <section class="panel chart-panel">
+      <div class="panel-header">
+        <div>
+          <h2>剩餘額度趨勢</h2>
+          <p id="chartSubtitle" class="panel-sub">本地記錄的歷史快照（不佔用模型額度）</p>
+        </div>
+        <div class="panel-actions">
+          <div id="chartLegend" class="legend"></div>
+          <button id="clearHistoryBtn" class="btn btn-ghost btn-sm" type="button">清除紀錄</button>
+        </div>
+      </div>
+      <div id="chartContainer" class="chart-box"></div>
+    </section>
+
+    <details class="panel settings-panel">
+      <summary class="settings-summary">
+        <span>警示門檻與說明</span>
+        <span class="chevron" aria-hidden="true">▾</span>
+      </summary>
+      <div class="settings-body">
+        <div class="threshold-row">
+          <label>
+            低額度警示 (%)
+            <input id="lowThresholdInput" type="number" min="5" max="80" value="20" />
+          </label>
+          <label>
+            危急警示 (%)
+            <input id="criticalThresholdInput" type="number" min="1" max="50" value="10" />
+          </label>
+          <button id="saveThresholdsBtn" class="btn btn-ghost btn-sm" type="button">套用</button>
+        </div>
+        <p id="quotaNote" class="quota-note"></p>
+      </div>
+    </details>
+  </div>
+
+  <script type="module">/*__INLINE_JS__*/</script>
+</body>
+</html>

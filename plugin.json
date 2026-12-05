@@ -1,0 +1,13 @@
+{
+  "name": "quota-monitor",
+  "displayName": "額度監控",
+  "version": "1.0.0",
+  "repository": "https://github.com/tony50228/agy-monitor-plugin",
+  "description": "Zero-LLM-token Antigravity quota monitoring dashboard mounted in the left sidebar and side pane. Tracks 5-hour and weekly model pools, reset countdowns, and local usage trends via agy usage.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "開啟額度監控儀表板",
+    "檢查目前的 Gemini 與 Claude 模型剩餘額度",
+    "查看 5 小時與每週額度的重置倒數時間"
+  ]
+}
