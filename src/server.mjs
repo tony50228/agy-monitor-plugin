@@ -133,9 +133,22 @@ async function appendHistorySnapshot(groups, fetchedAt) {
   return history;
 }
 
-function runAgyUsageOnce(timeoutMs = AGY_TIMEOUT_MS) {
+const AGY_USAGE_SUBCOMMAND_ARGS = ['usage', '--json'];
+const AGY_PRINT_USAGE_ARGS = ['-p', '/usage', '--output-format', 'json'];
+let preferredAgyArgs = AGY_USAGE_SUBCOMMAND_ARGS;
+
+function isUnsupportedUsageSubcommand(code, detail) {
+  if (code !== 2) return false;
+  return (
+    /unexpected argument\s+["']?usage["']?/i.test(detail) ||
+    /unknown (?:command|subcommand)\s+["']?usage["']?/i.test(detail) ||
+    /unrecognized subcommand\s+["']?usage["']?/i.test(detail)
+  );
+}
+
+function runAgyUsageOnce(args = preferredAgyArgs, timeoutMs = AGY_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
-    const child = spawn(AGY_BIN, ['usage', '--json'], {
+    const child = spawn(AGY_BIN, args, {
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     });
@@ -169,11 +182,13 @@ function runAgyUsageOnce(timeoutMs = AGY_TIMEOUT_MS) {
       }
       if (code !== 0) {
         const detail = (stderr || stdout).trim().slice(0, 300);
-        reject(
-          new Error(
-            `agy usage 結束代碼 ${code ?? signal}${detail ? `: ${detail}` : ''}`
-          )
+        const err = new Error(
+          `agy ${args[0]} 結束代碼 ${code ?? signal}${detail ? `: ${detail}` : ''}`
         );
+        if (args === AGY_USAGE_SUBCOMMAND_ARGS && isUnsupportedUsageSubcommand(code, detail)) {
+          err.unsupportedUsageSubcommand = true;
+        }
+        reject(err);
         return;
       }
       try {
@@ -188,11 +203,26 @@ function runAgyUsageOnce(timeoutMs = AGY_TIMEOUT_MS) {
 
 async function runAgyUsage() {
   try {
-    return await runAgyUsageOnce(AGY_TIMEOUT_MS);
+    return await runAgyUsageOnce(preferredAgyArgs, AGY_TIMEOUT_MS);
   } catch (firstErr) {
+    if (
+      preferredAgyArgs === AGY_USAGE_SUBCOMMAND_ARGS &&
+      firstErr?.unsupportedUsageSubcommand
+    ) {
+      preferredAgyArgs = AGY_PRINT_USAGE_ARGS;
+      try {
+        return await runAgyUsageOnce(preferredAgyArgs, AGY_TIMEOUT_MS);
+      } catch (fallbackErr) {
+        try {
+          return await runAgyUsageOnce(preferredAgyArgs, AGY_TIMEOUT_MS);
+        } catch {
+          throw fallbackErr;
+        }
+      }
+    }
     // One automatic retry for transient CLI/network hiccups
     try {
-      return await runAgyUsageOnce(AGY_TIMEOUT_MS);
+      return await runAgyUsageOnce(preferredAgyArgs, AGY_TIMEOUT_MS);
     } catch {
       throw firstErr;
     }
